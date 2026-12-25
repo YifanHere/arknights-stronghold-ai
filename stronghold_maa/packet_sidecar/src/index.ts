@@ -204,7 +204,13 @@ class LiveRunner {
   }
 }
 
-if (hasFlag('--replay')) {
+if (hasFlag('--self-check')) {
+  // Read only the shipped tables. No capture, device discovery or elevation.
+  const dataRoot = argVal('--data-root') || path.resolve(__dirname, '..');
+  const tracker = new SessionTracker({ dataRoot });
+  tracker.snapshot();
+  console.log('[OK] Node.js ' + process.version + ' | 抓包组件与协议表已加载');
+} else if (hasFlag('--replay')) {
   const p = argVal('--replay')!;
   try { runReplay(p); process.exit(0); } catch (err: any) { logError(String(err && err.stack || err)); process.exit(1); }
 } else {

@@ -435,12 +435,12 @@ def _register_local_resource(core: StrongholdAgentController):
     return res
 
 
-_OPENING_NODES = ("Stronghold_FlowEnterSoloSim", "Stronghold_FlowStartSimulation",
-                  "Stronghold_FlowConfirmInfo", "Stronghold_FlowConfirmSquad")
+_OPENING_NODES = ("Stronghold_FlowSelectSoloTab", "Stronghold_FlowEnterSoloSim", "Stronghold_FlowStartSimulation",
+                  "Stronghold_FlowStartSimulationOcr", "Stronghold_FlowConfirmInfo", "Stronghold_FlowConfirmSquad")
 
 
 def _at_opening_screen(tasker: Any) -> bool:
-    """仅在启动帧已是活动主页或开局准备页时，给单局任务开放开局步骤。"""
+    """从游戏首页、终端、活动大厅或开局准备页启动时允许单局开局。"""
     from maa.pipeline import JOCR, JRecognitionType, JTemplateMatch
 
     recognizers = {
@@ -452,7 +452,8 @@ def _at_opening_screen(tasker: Any) -> bool:
         image = tasker.controller.post_screencap().wait().get()
         if image is None or not image.size:
             return False
-        for name in _OPENING_NODES:
+        # 首页和终端有各自的二次校验。进入活动后仍须通过独立模拟和已选等级检查。
+        for name in (*_OPENING_NODES, "Stronghold_FlowArknightsTerminal", "Stronghold_FlowEnterStrongholdEvent"):
             recognition = tasker.resource.get_node_data(name)["recognition"]
             if recognition["type"] not in recognizers:
                 continue

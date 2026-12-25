@@ -35,7 +35,8 @@ from agent.actions import AutoInputStopped as _AutoInputStopped
 from agent.actions import COOP_ACTION_TIMINGS, InputChannelError, NativeMaaActions
 from agent.board_swap import select_next_board_reposition_move
 from agent.runtime import (
-    DEFAULT_FORCE_CONTINUE, control_lock, debug_dir as runtime_debug_dir, live_task_running, write_control,
+    DEFAULT_FORCE_CONTINUE, control_lock, control_preferences, debug_dir as runtime_debug_dir,
+    live_task_running, write_control,
 )
 from agent.geometry import StrongholdGeometry
 from agent.decision import MODEL, DecisionUnavailable
@@ -430,9 +431,10 @@ def _guarded_action(fn):
         try:
             return fn(self, *args, **kwargs)
         except (_AutoInputStopped, InputChannelError) as exc:
-            if isinstance(exc, InputChannelError):
-                self._pause_control()
-            _safe_print(f"[已中断] {exc}")
+            if isinstance(exc, InputChannelError) and not self._pause_control():
+                _safe_print(f"[强制继续] 输入通道异常，跳过本次操作，等待通道恢复：{exc}")
+            else:
+                _safe_print(f"[已中断] {exc}")
             return {"reason": str(exc), "clicked": False, "picked": None,
                     "actions": [], "gestures": 0}
     return run
@@ -2035,6 +2037,7 @@ class StrongholdAgentController:
             if preview_path is not None
             else (runtime_debug_dir() / "ai_memory_state.json")
         )
+        self._last_control_preferences: dict[str, Any] = {}
         self._control_path: Path = control_path or (
             (preview_path.parent / "manual_control.json")
             if preview_path is not None
@@ -2177,6 +2180,7 @@ class StrongholdAgentController:
         self._locked_runtime_cfg: dict[str, Any] | None = None
         self._perception_mode: str = "ocr"
         self._packet_bridge: Any = None
+        self._packet_recovery_guard: Callable[[], bool] | None = None
         self._packet_status: dict[str, Any] | None = None
         self._packet_trace: dict[str, Any] | None = None
         self._last_battle_prediction: dict[str, Any] | None = None
@@ -7171,14 +7175,20 @@ class StrongholdAgentController:
             return None
         return None
 
-    def _pause_control(self) -> None:
+    def _pause_control(self, *, manual: bool = False) -> bool:
+        """在写入前重新核对热开关。自动异常不能抢走强制继续或覆盖用户指令。"""
         with control_lock(self._control_path):
             state = self.read_manual_control()
+            if state["paused"]:
+                return True
+            if not manual and (state.get("control_unavailable") or state.get("force_continue", DEFAULT_FORCE_CONTINUE)):
+                return False
             state["paused"] = True
             self._write_manual_control(state)
             # Only an actual takeover, not automatic error recovery, can retire
             # an unchanged paid refresh after a fresh, stable recheck.
             self._alpha_refresh_handoff = self._alpha_pending_shop
+            return True
 
     def _is_force_continue(self) -> bool:
         """检查是否已开启「关闭安全遮罩 · 遇障强制继续」且当前未被用户主动手动暂停。"""
@@ -7192,11 +7202,17 @@ class StrongholdAgentController:
         if self._unattended and not require_takeover:
             # 一般异常交给托管恢复。回合不明或空场仍可部署时必须交还触控。
             raise _AutoInputStopped(reason)
-        self._pause_control()
-        raise _AutoInputStopped(f"[安全暂停] {reason}")
+        if self._pause_control():
+            raise _AutoInputStopped(f"[安全暂停] {reason}")
+        raise _AutoInputStopped(reason)
 
     def _check_auto_input(self, setting: str | None = None) -> None:
         mc = self.read_manual_control()
+        if mc.get("control_unavailable"):
+            raise _AutoInputStopped("暂时无法读取控制设置，下一帧自动复核")
+        guard = self._packet_recovery_guard
+        if guard is not None and (mc["pending_commands"] or not guard()):
+            raise _AutoInputStopped("抓包回合或控制状态已变化，结束本次复核")
         if mc["paused"]:
             raise _AutoInputStopped("人工接管，停止自动触控")
         if setting and not mc[setting]:
@@ -7230,9 +7246,12 @@ class StrongholdAgentController:
                     if isinstance(cmds, list):
                         state["pending_commands"] = [c for c in cmds if isinstance(c, dict)]
                 else:
-                    state["paused"] = True
+                    raise ValueError("控制设置必须是对象")
         except (OSError, ValueError):
-            state["paused"] = True
+            # A broken read is not a request for takeover. Never replay a queued
+            # command or send input before the next successful control read.
+            return {**state, **self._last_control_preferences, "pending_commands": [], "control_unavailable": True}
+        self._last_control_preferences = control_preferences(state)
         return state
 
     def read_active_preset(self) -> dict[str, Any] | None:
@@ -7508,6 +7527,7 @@ class StrongholdAgentController:
 
     def _write_manual_control(self, state: dict[str, Any]) -> None:
         write_control(self._control_path, state)
+        self._last_control_preferences = control_preferences(state)
 
     def pop_manual_commands(self) -> list[dict[str, Any]]:
         """原子取出并清空待执行的手动纠正热指令队列，确保每条指令只执行一次。"""
@@ -8878,9 +8898,9 @@ class StrongholdAgentController:
         try:
             return self._run_manual_control(context, controller, raw_param)
         except InputChannelError as exc:
-            self._pause_control()
-            _safe_print(f"[手动纠正已暂停] {exc}")
-            return {"paused": True, "executed": [], "clicked_ready": False, "error": str(exc)}
+            paused = self._pause_control()
+            _safe_print(f"[手动纠正] {'已暂停' if paused else '强制继续，跳过失败指令'}：{exc}")
+            return {"paused": paused, "executed": [], "clicked_ready": False, "error": str(exc)}
 
     def _run_manual_control(self, context: Any, controller: Any, raw_param: Any) -> dict[str, Any]:
         self.load_pending_memory_override()
@@ -8953,9 +8973,9 @@ class StrongholdAgentController:
                         except AlphaArkError as exc:
                             if dry_run:
                                 raise
-                            self._pause_control()
-                            _safe_print(f"[手动纠正 · 立刻穿装已暂停] {exc}")
-                            return {"paused": True, "executed": executed, "clicked_ready": clicked_ready, "error": str(exc)}
+                            paused = self._pause_control()
+                            _safe_print(f"[手动纠正 · 穿装] {'已暂停' if paused else '强制继续，跳过穿装'}：{exc}")
+                            return {"paused": paused, "executed": executed, "clicked_ready": clicked_ready, "error": str(exc)}
                     is_alpha_mc = eff_model_path in ("alphaark", "alphaark_stable", "alphaark_bloodwolf", "alphaark_damaztic")
                     can_reuse_active = False
                     if self._active_brain is not None:
@@ -9656,7 +9676,7 @@ class StrongholdAgentController:
                 picked = next((c for c in pool if c.strategy_id == explicit_strategy), None)
                 if picked is None:
                     missing_alphaark_strategy(
-                        f"已锁定开局策略「{explicit_strategy}」，当前页面未找到或已被占用，已暂停等待人工接管"
+                        f"已锁定开局策略「{explicit_strategy}」，当前页面未找到或已被占用，等待重新识别"
                     )
                 return picked, 0.0
             if is_coop and not is_alphaark_dm:
@@ -10355,7 +10375,7 @@ class StrongholdAgentController:
                     or (detail_confirm_pt is not None and not confirm_lit)
                 ):
                     missing_alphaark_strategy(
-                        f"已锁定开局策略「{explicit_strategy}」，但实机详情核验为「{detail_sid or '未识别'}」或确认键未亮，已暂停"
+                        f"已锁定开局策略「{explicit_strategy}」，但实机详情核验为「{detail_sid or '未识别'}」或确认键未亮，未点击确认"
                     )
                 if is_alphaark_dm and ((detail_sid and detail_sid != "band_damaztic")
                                        or (detail_confirm_pt is not None and not confirm_lit)):
@@ -10538,7 +10558,7 @@ class StrongholdAgentController:
                 self._pause_for_verification(reason, require_takeover=True)
             if lock_strategy and explicit_strategy and (not cands or attempt != 1):
                 missing_alphaark_strategy(
-                    f"已锁定开局策略「{explicit_strategy}」，当前页未识别到目标策略，已暂停等待人工接管"
+                    f"已锁定开局策略「{explicit_strategy}」，当前页未识别到目标策略，等待重新识别"
                 )
             if is_alphaark and (not cands or attempt != 1):
                 missing_alphaark_strategy()
@@ -10607,7 +10627,7 @@ class StrongholdAgentController:
                         or (point and not lit)
                     ):
                         missing_alphaark_strategy(
-                            f"已锁定开局策略「{explicit_strategy}」，但实机详情核验为「{detail_sid or '未识别'}」或确认键未亮，已暂停"
+                            f"已锁定开局策略「{explicit_strategy}」，但实机详情核验为「{detail_sid or '未识别'}」或确认键未亮，未点击确认"
                         )
                     if not is_coop:
                         if is_alphaark_dm and ((detail_sid and detail_sid != "band_damaztic") or (point and not lit)):
@@ -10898,12 +10918,18 @@ class StrongholdAgentController:
                 _safe_print("[自动开局] 当前画面未确认右下角「准备就绪」，等待下一帧复核")
                 return {"step": step, "clicked": False, "reason": "opening_ready_unconfirmed"}
             tap = (point.x, point.y)
-        elif step in ("enter_solo", "start_sim"):
+        elif step in ("select_solo_tab", "enter_solo", "start_sim"):
             if self._resolve_play_mode(cfg) == PLAY_MODE_COOP:
                 _safe_print(f"[联机保护] 已拦截单人开局步骤『{label}』({step})，禁止联机误进单人模拟")
                 return {"step": step, "clicked": False, "reason": "coop_blocks_solo_entry"}
             # 入口、开始按钮和结算返回在右下方相互重叠，必须以点击前的新截图为准。
-            point = self.vision.solo_opening_point(context, image, start=step == "start_sim")
+            if step == "select_solo_tab":
+                # 旧识别框是联机匹配键。只使用当前画面上独立识别的个人模拟页签。
+                point = self.vision.solo_lobby_tab_point(context, image)
+                if point is None:
+                    return {"step": step, "clicked": False, "reason": "solo_tab_unconfirmed"}
+            else:
+                point = self.vision.solo_opening_point(context, image, start=step == "start_sim")
             if point is None:
                 hint = "请确认已选「个人模拟」且右下角按钮无遮挡" if step != "start_sim" else "请确认左下角已选规程等级"
                 _safe_print(f"[自动开局] 未确认『{label}』，{hint}，等待下一帧复核")
@@ -12937,7 +12963,7 @@ class StrongholdAgentController:
         except (_AutoInputStopped, InputChannelError):
             raise
         except Exception as heal_exc:
-            _safe_print(f"  [自动对账中止] 无法安全核对实机状态，转人工接管：{heal_exc}")
+            _safe_print(f"  [自动对账中止] 无法核对实机状态，结束本次对账：{heal_exc}")
             return False
 
     def _node_prep_ui(self, context: Any, image: Any, rd: int) -> str:
@@ -13504,6 +13530,8 @@ class StrongholdAgentController:
                 # Keep the live Maa OCR context on the task thread for this turn only.
                 review = {"ocr_context": context} if context is not None and not dry_run else {}
                 res = bridge.execute_rest_turn(controller, cfg, **review)
+                if isinstance(res, dict) and res.get("recover_turn"):
+                    return self._recover_packet_turn(context, controller, cfg, bridge, res)
                 round_valid = True
                 if isinstance(res, dict) and "round" in res:
                     rd_raw = res.get("round")
@@ -13555,6 +13583,42 @@ class StrongholdAgentController:
             with bridge.suspend_projection_for_ocr():
                 return self._execute_rest_turn_ocr_body(context, controller, cfg)
         return self._execute_rest_turn_ocr_body(context, controller, cfg)
+
+    def _recover_packet_turn(self, context, controller, cfg, bridge, res):
+        """Do not restart a failed packet decision on the same turn, even on pipeline re-entry."""
+        turn = res["recover_turn"]
+        control = self.read_manual_control()
+        if (cfg.get("dry_run") or control["paused"] or control["pending_commands"]
+                or not bridge.recovery_current(turn)):
+            return res
+        previous_guard = self._packet_recovery_guard
+        self._packet_recovery_guard = lambda: bridge.recovery_current(turn)
+        try:
+            with bridge.suspend_projection_for_ocr():
+                # Trust the pixels for the remainder of a verified but unsynced
+                # transaction, a free promotion, or an empty-board deployment.
+                if res.get("ocr_turn"):
+                    if res["degraded_reason"] != "ocr_confirmed_waiting_sync" and not control["force_continue"]:
+                        return res
+                    ocr_cfg = {**cfg, "_packet_blocked_shop": res.get("blocked_shop", ())}
+                    result = self._execute_rest_turn_ocr_body(context, controller, ocr_cfg)
+                else:
+                    if (cfg.get("mode") == "single" or cfg.get("pause_before_ready")
+                            or not self._can_force_recover(cfg)):
+                        return res
+                    unattended = self._unattended
+                    self._unattended = True
+                    try:
+                        result = self._force_submit_ready_continue(
+                            context, controller, cfg, reason=res["degraded_reason"], expected_round=turn[1],
+                        )
+                    finally:
+                        self._unattended = unattended
+        finally:
+            self._packet_recovery_guard = previous_guard
+        if result.get("ready_submitted") or result.get("ready_clicked"):
+            bridge.recovery_ready(turn)
+        return {**res, **result, "actions": [*res.get("actions", []), *result.get("actions", [])]}
 
     def _execute_rest_turn_ocr_body(self, context: Any, controller: Any, cfg: dict[str, Any]) -> dict[str, Any]:
         alphaark = cfg.get("model_path") in ("alphaark", "alphaark_stable", "alphaark_bloodwolf", "alphaark_damaztic")
@@ -13683,10 +13747,11 @@ class StrongholdAgentController:
         cfg: dict[str, Any],
         *,
         reason: str = "",
+        expected_round: int | str | None = None,
     ) -> dict[str, Any]:
         """略过出错的操作，仍须经过与普通恢复相同的两帧就绪核验。"""
         result = {"actions": [], "gestures": 0, "recovery": True, "force_continued": True, "clicked": False}
-        expected = self._finish_only_round or self._current_round_token()
+        expected = expected_round or self._finish_only_round or self._current_round_token()
         if expected is None or not self._can_force_recover(cfg):
             result["actions"].append("强制继续·等待回合或控制权限")
             return result
@@ -13714,9 +13779,11 @@ class StrongholdAgentController:
     def _can_force_recover(self, cfg: dict[str, Any]) -> bool:
         mc = self.read_manual_control()
         return bool(cfg.get("auto_ready", True) and not cfg.get("dry_run") and mc["force_continue"]
-                    and not (mc["paused"] or mc["pending_commands"] or mc["pause_before_ready"]))
+                    and not (mc["paused"] or mc["pending_commands"] or mc["pause_before_ready"]
+                             or mc.get("control_unavailable")))
 
     def _check_recovery_input(self) -> None:
+        self._check_auto_input()
         if not self._can_force_recover({}):
             raise _AutoInputStopped("控制设置已变化，停止本次强制继续")
 
@@ -13793,7 +13860,8 @@ class StrongholdAgentController:
             return False
         self._last_live_state = state
         self._last_planned_units = ()
-        self._save_ai_memory_snapshot(phase="安全暂停 · 请人工接管", ui_scale=scale)
+        phase = "强制继续 · 等待重新识别" if self._is_force_continue() else "安全暂停 · 请人工接管"
+        self._save_ai_memory_snapshot(phase=phase, ui_scale=scale)
         self._pause_for_verification(f"{reason}，已阻止自动就绪，请人工接管", require_takeover=True)
 
     def _finish_unattended(self, context, controller, cfg, expected_round, *, forced=False, manual_skip=False):
@@ -13925,8 +13993,9 @@ class StrongholdAgentController:
             if self._blocked_recovery_round == rnd or self._cancelled_facing_round == rnd:
                 self._save_live_preview(image, min_interval=0.0)
                 self._last_live_state = state
+                if not self._pause_control():
+                    return result
                 self._save_ai_memory_snapshot(phase="安全暂停 · 请手动取消遮罩", ui_scale=scale, min_interval=0.0)
-                self._pause_control()
                 result["reason"] = f"[安全暂停] R{rnd} 朝向或出售遮罩持续未退出，请手动取消后恢复托管"
                 _safe_print(result["reason"])
                 return result
@@ -15306,6 +15375,8 @@ class StrongholdAgentController:
                         end_requested = True
                         break
 
+            if not st.in_promo_pick:
+                blocked_actions.update(cfg.get("_packet_blocked_shop", ()))
             # 防死循环熔断：非晋升态连续 2 步无变化立即进部署；晋升三选一态放宽至 3 步防止动画延迟/腾格误跳过免费高阶神卡！
             if alpha is not None:
                 if uncertain_level is not None:
@@ -15317,7 +15388,7 @@ class StrongholdAgentController:
                     if not dry_run and getattr(exc, "reason_code", None) == "unsupported_version_entry":
                         _safe_print(
                             f"  [AlphaArk 版本表外条目停手] R{self._round_log_tag(st)} "
-                            f"模型词表未收录该条目，跳过自动对账重试，直接转人工接管：{exc}"
+                            f"模型词表未收录该条目，跳过自动对账重试，按当前托管设置处理：{exc}"
                         )
                         raise
                     step_round_tok = self._state_round_token(st)

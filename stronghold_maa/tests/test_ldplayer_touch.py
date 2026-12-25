@@ -87,12 +87,14 @@ def test_failed_drag_stops_before_aim_and_attempts_release(clock, stage, label, 
 
 @pytest.mark.parametrize("operation", ["click", "drag"])
 @pytest.mark.parametrize("auto_recover", [False, True])
-def test_failed_ld_input_pauses_without_auto_ready(clock, tmp_path, operation, auto_recover):
+@pytest.mark.parametrize("force", [False, True])
+def test_failed_ld_input_obeys_force_without_auto_ready(clock, tmp_path, operation, auto_recover, force):
     device = controller()
     device.post_click.return_value.wait.return_value.succeeded = False
     device.post_touch_move.return_value.succeeded = False
     actor = NativeMaaActions(device, Mock(), 1280, 720)
     core = StrongholdAgentController(preview_path=tmp_path / "debug" / "preview.png")
+    core._write_manual_control({**core.read_manual_control(), "force_continue": force})
     core._finish_unattended = Mock()
 
     def rest(*args):
@@ -105,7 +107,7 @@ def test_failed_ld_input_pauses_without_auto_ready(clock, tmp_path, operation, a
     core._run_rest_turn = rest
     result = core.execute_rest_turn(None, device, {"auto_recover": auto_recover, "auto_ready": True})
     assert "雷电分段触控" in result["reason"]
-    assert core.read_manual_control()["paused"]
+    assert core.read_manual_control()["paused"] is (not force)
     core._finish_unattended.assert_not_called()
     assert not core._unattended
 
@@ -118,9 +120,10 @@ def manual_game(clock, tmp_path):
     return core, device
 
 
-def test_manual_equip_release_failure_cancels_queued_ready(manual_game):
+@pytest.mark.parametrize("force", [False, True])
+def test_manual_equip_release_failure_cancels_queued_ready(manual_game, force):
     core, device = manual_game
-    core._write_manual_control({"pending_commands": [
+    core._write_manual_control({"force_continue": force, "pending_commands": [
         {"cmd": "manual_equip", "eq_slot": 3, "norm_x": 0.50, "norm_y": 0.40},
         {"cmd": "click_ready"},
     ]})
@@ -134,14 +137,15 @@ def test_manual_equip_release_failure_cancels_queued_ready(manual_game):
     device.post_touch_up.assert_called_once_with()
     device.post_click.assert_not_called()
     device.post_swipe.assert_not_called()
-    assert result["paused"] and not result["clicked_ready"] and "抬起失败" in result["error"]
+    assert result["paused"] is (not force) and not result["clicked_ready"] and "抬起失败" in result["error"]
     state = core.read_manual_control()
-    assert state["paused"] and not state["pending_commands"]
+    assert state["paused"] is (not force) and not state["pending_commands"]
 
 
-def test_detail_dismiss_failure_stops_inspection_and_pauses(manual_game):
+@pytest.mark.parametrize("force", [False, True])
+def test_detail_dismiss_failure_stops_inspection_and_obeys_force(manual_game, force):
     core, device = manual_game
-    core._write_manual_control({"pending_commands": [{"cmd": "inspect_equips"}, {"cmd": "click_ready"}]})
+    core._write_manual_control({"force_continue": force, "pending_commands": [{"cmd": "inspect_equips"}, {"cmd": "click_ready"}]})
     core._scan_equip_slots_safe = Mock(return_value=[1, 2])
     core.vision.read_detail_panel = Mock(return_value=SimpleNamespace(
         name="测试装备", kind="equipment", equip_role="any", confidence=1.0,
@@ -153,8 +157,8 @@ def test_detail_dismiss_failure_stops_inspection_and_pauses(manual_game):
 
     core.vision.read_detail_panel.assert_called_once()
     assert device.post_click.call_count == 2
-    assert result["paused"] and not result["clicked_ready"] and "点击失败" in result["error"]
-    assert core.read_manual_control()["paused"]
+    assert result["paused"] is (not force) and not result["clicked_ready"] and "点击失败" in result["error"]
+    assert core.read_manual_control()["paused"] is (not force)
     assert not core._inspected_equip_cache
 
 
@@ -225,7 +229,8 @@ def test_other_channels_keep_swipe_fallback_and_move_timing(clock, mode):
     (Input.AdbShell, "click"), (Input.AdbShell, "swipe"),
 ])
 @pytest.mark.parametrize("raises", [True, False])
-def test_known_adb_channel_does_not_replay_failed_input_or_submit_ready(clock, tmp_path, method, stage, raises):
+@pytest.mark.parametrize("force", [False, True])
+def test_known_adb_channel_does_not_replay_failed_input_or_submit_ready(clock, tmp_path, method, stage, raises, force):
     ctrl = controller(method)
     ctrl.info["config"]["extras"] = {"mumu": {"enable": True}}
     actor = NativeMaaActions(ctrl, Mock(), 1280, 720)
@@ -235,7 +240,7 @@ def test_known_adb_channel_does_not_replay_failed_input_or_submit_ready(clock, t
     else:
         post.return_value.succeeded = False
     core = StrongholdAgentController(preview_path=tmp_path / "debug" / "preview.png")
-    core._write_manual_control({**core.read_manual_control(), "force_continue": True})
+    core._write_manual_control({**core.read_manual_control(), "force_continue": force})
     core._handle_force_continue_turn_error = Mock()
     core._submit_ready = Mock()
 
@@ -248,7 +253,7 @@ def test_known_adb_channel_does_not_replay_failed_input_or_submit_ready(clock, t
 
     core._run_rest_turn = run
     result = core.execute_rest_turn(None, ctrl, {"model_path": "alphaark", "auto_ready": True})
-    assert "失败" in result["reason"] and core.read_manual_control()["paused"]
+    assert "失败" in result["reason"] and core.read_manual_control()["paused"] is (not force)
     core._handle_force_continue_turn_error.assert_not_called()
     core._submit_ready.assert_not_called()
     assert post.call_count == 1

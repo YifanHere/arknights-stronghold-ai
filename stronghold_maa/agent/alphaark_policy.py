@@ -26,7 +26,7 @@ from .alphaark_runtime import (
     stable_runtime,
 )
 from .onnx_brain import (
-    ACT_BUY_START, ACT_FREEZE, ACT_REFRESH, ACT_UPGRADE,
+    ACT_BUY_START, ACT_FREEZE, ACT_REFRESH, ACT_UPGRADE, OP_PRICE_BY_TIER, SPECIAL_ONE_GOLD_OPS,
     EquipInst, OnnxStrongholdBrain, PlacedUnit, UnitInst, compute_attack_cells,
 )
 from .alphaark_sim_rerank import (
@@ -112,6 +112,8 @@ class AlphaArkPriceMismatch(AlphaArkError):
     def __init__(self, slot, name, observed, expected):
         super().__init__(f"「{name}」画面价格 {observed} 与模型价格 {expected} 不一致，请核实后再购买")
         self.slot = slot
+        self.name = name
+        self.observed = observed
         self.expected = expected
 
 
@@ -764,6 +766,30 @@ class AlphaArkBrain(OnnxStrongholdBrain):
             self.env.equip_bag = [EquipInst(self.env.catalog.equipments[x["name"]], elite=x["elite"])
                                   for x in q["bag"] if x["name"] in self.env.catalog.equipments]
 
+    def _shop_base_price(self, card, layers):
+        """The CPU bridge accepts a slot base price, before its own on-price effects.
+
+        A fresh rank request has no persistent visi:disc counter. Supply just
+        that earned discount. Keep the observed price independent for _candidate.
+        """
+        if card.kind != "operator" or card.name in SPECIAL_ONE_GOLD_OPS or card.price is None:
+            return None
+        spec = self.env.catalog.operators.get(card.name)
+        if spec is None:
+            return None
+        if "远见" in spec.all_covenants:
+            count = int(layers.get("远见", layers.get("visiShip", 0)) or 0)
+            discount = int(count >= 80) + int(count >= 150)
+            base = OP_PRICE_BY_TIER.get(spec.tier)
+            if base is not None and discount:
+                return max(0, base - discount)
+        # 雪域礼赠 only changes the first Kjerag purchase. The live tag
+        # distinguishes it from subsequent purchases in the same round.
+        if (self.env.strategy_id == "band_kjerag" and "谢拉格" in spec.core_covenants
+                and card.price == 1):
+            return 1
+        return None
+
     def _read_shop(self, seat, st):
         q = seat.state
         promo = q["promo"]
@@ -822,13 +848,9 @@ class AlphaArkBrain(OnnxStrongholdBrain):
                 raise AlphaArkError("商店槽位冲突，无法反查点击位置")
             seat.slots[idx] = pos
             row = dict(idx=idx, kind=rd.kind, name=rd.name)
-            if (
-                self.variant == BLOODWOLF_ID
-                and self.env.strategy_id == "band_kjerag"
-                and rd.kind == "operator"
-                and rd.price is not None
-            ):
-                row["price"] = int(rd.price)
+            base_price = None if promo else self._shop_base_price(rd, q.get("layers", {}))
+            if base_price is not None:
+                row["price"] = base_price
             q["shop"].append(row)
         q["width"] = max(1, len(seat.slots)) if promo else width
         unbought_cards = [c for c in st.shop_cards.values() if not c.bought]

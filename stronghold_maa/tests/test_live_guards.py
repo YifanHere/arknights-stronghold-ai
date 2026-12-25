@@ -1588,6 +1588,56 @@ def test_single_match_starts_only_when_lobby_is_visible():
         assert not nodes["Stronghold_SettlementReport"]["custom_action_param"]["auto_next"]
 
 
+@pytest.mark.parametrize("entry", [
+    "Stronghold_FlowArknightsTerminal", "Stronghold_FlowEnterStrongholdEvent",
+    "Stronghold_FlowSelectSoloTab", "Stronghold_FlowStartSimulationOcr",
+])
+def test_one_match_accepts_verified_pre_lobby_entry(entry):
+    tasker = Mock()
+    tasker.controller.post_screencap.return_value.wait.return_value.get.return_value = np.zeros((720, 1280, 3))
+    tasker.resource.get_node_data.side_effect = lambda name: {
+        "recognition": {"type": "OCR", "param": {"expected": [name]}}
+    }
+
+    def recognize(kind, param, image):
+        job = Mock()
+        hit = Mock()
+        hit.recognition.hit = param.expected == [entry]
+        job.wait.return_value.get.return_value.nodes = [hit]
+        return job
+
+    tasker.post_recognition.side_effect = recognize
+    assert run_live._at_opening_screen(tasker)
+    for name in ("Stronghold_FlowSelectSoloTab", "Stronghold_FlowStartSimulationOcr"):
+        assert run_live._auto_flow_override(False, {})[name]["enabled"] is False
+        assert run_live._auto_flow_override(True, {}, play_mode="coop")[name]["enabled"] is False
+        assert run_live._auto_flow_override(False, {}, at_opening=True, play_mode="coop")[name]["enabled"] is False
+
+
+def test_solo_tab_never_uses_the_queue_box(game):
+    ctrl, _, fake = game
+    solo = OcrBox("个人模拟", 980, 563, 85, 30)
+    coop = OcrBox("联合模拟", 1115, 563, 87, 30)
+    queue = OcrBox("搜寻队友", 1120, 653, 123, 38)
+    labels = []
+    ctrl.vision._custom_ocr_fn = lambda *_: labels
+
+    def switch(mode="solo"):
+        return ctrl.execute_match_flow(None, fake, {"step": "select_solo_tab", "play_mode": mode},
+                                       box=(1120, 653, 123, 38))
+
+    for boxes in ([solo, coop], [solo, queue], [coop, queue], [solo, solo, coop, queue],
+                  [OcrBox("个人模拟", 980, 563, 85, 30, 0.8), coop, queue],
+                  [OcrBox("个人模拟", 780, 563, 85, 30), coop, queue]):
+        labels[:] = boxes
+        assert not switch()["clicked"]
+    labels[:] = [solo, OcrBox("iii", 1101, 563, 39, 28, 0.77), coop, queue]
+    assert not switch("coop")["clicked"]
+    assert not fake.clicks
+    assert switch()["clicked"]
+    assert fake.clicks == [(round(solo.cx), round(solo.cy))]
+
+
 def test_single_match_recognizes_solo_button_by_ocr():
     from maa.pipeline import JOCR, JRecognitionType
 
@@ -3226,3 +3276,96 @@ def test_force_recovery_manual_skip_uses_fresh_board(force_recovery, case):
         assert ctrl.vision.read_state.call_count >= 2
     assert not ctrl._unattended
     assert ctrl.read_manual_control()["force_continue"] is (case != "valid_toggle_off")
+
+
+@pytest.mark.parametrize("case", ["ack_timeout", "unsupported_version_entry", "observe_aborted", "input_channel_error",
+                                   "pause", "pending", "stop", "other_round", "single", "drawer", "no_auto_ready"])
+def test_packet_force_recovery_checks_actual_turn_and_never_restarts_procurement(force_recovery, case):
+    from contextlib import nullcontext
+
+    ctrl, _, device = force_recovery
+    ctrl._unattended = False
+    ctrl._last_observed_ocr_round = 2  # The packet round is authoritative for this recovery.
+    ctrl._execute_rest_turn_ocr_body = Mock(side_effect=AssertionError("unexpected procurement"))
+    turn = (9, 11)
+    bridge = Mock()
+    bridge.recovery_current.return_value = case != "stop"
+    bridge.suspend_projection_for_ocr.side_effect = nullcontext
+    res = {"recover_turn": turn, "actions": ["sent"], "degraded_reason": case, "ocr_turn": False}
+    cfg = dict(CFG)
+    if case == "other_round":
+        ctrl.vision.read_state.return_value = screen(round_num=12, raw_ready="准备就绪")
+    if case == "drawer":
+        ctrl._write_manual_control({**ctrl.read_manual_control(), "pause_before_ready": True})
+    if case == "single":
+        cfg["mode"] = "single"
+    if case == "no_auto_ready":
+        cfg["auto_ready"] = False
+    if case == "pending":
+        ctrl._write_manual_control({**ctrl.read_manual_control(), "pending_commands": [{"cmd": "click_ready"}]})
+    if case == "pause":
+        ctrl._pause_control(manual=True)
+    out = ctrl._recover_packet_turn(None, device, cfg, bridge, res)
+    if case in {"ack_timeout", "unsupported_version_entry", "observe_aborted", "input_channel_error"}:
+        assert out["ready_submitted"] and out["actions"][0] == "sent"
+        assert ctrl.vision.read_state.call_count == 2
+        ctrl._submit_ready.assert_called_once()
+        assert ctrl._submit_ready.call_args.args[-1] == 11
+        bridge.recovery_ready.assert_called_once_with(turn)
+    else:
+        ctrl._submit_ready.assert_not_called()
+        bridge.recovery_ready.assert_not_called()
+    assert not ctrl._unattended
+    assert ctrl.read_manual_control()["paused"] is (case == "pause")
+
+
+def test_force_control_outweighs_auto_pause_but_user_can_always_pause(force_recovery):
+    from agent.actions import InputChannelError
+    ctrl, _, device = force_recovery
+    assert not ctrl._pause_control()
+    ctrl._run_manual_control = Mock(side_effect=InputChannelError("lost"))
+    assert not ctrl.execute_manual_control(None, device, CFG)["paused"]
+    ctrl._run_rest_turn = Mock(side_effect=InputChannelError("lost"))
+    ctrl.execute_rest_turn(None, device, CFG)
+    assert not ctrl.read_manual_control()["paused"]
+    assert ctrl._pause_control(manual=True)
+    assert ctrl.read_manual_control()["paused"]
+    assert ctrl.execute_manual_control(None, device, CFG)["paused"]
+
+
+def test_verified_receipt_without_packet_hands_only_this_turn_to_ocr(force_recovery):
+    from contextlib import nullcontext
+
+    ctrl, _, device = force_recovery
+    bridge = Mock()
+    bridge.recovery_current.return_value = True
+    bridge.suspend_projection_for_ocr.side_effect = nullcontext
+    ctrl._execute_rest_turn_ocr_body = Mock(return_value={"actions": ["OCR"]})
+    res = {"recover_turn": (2, 11), "degraded_reason": "ocr_confirmed_waiting_sync", "ocr_turn": True}
+    assert ctrl._recover_packet_turn(None, device, CFG, bridge, res)["actions"] == ["OCR"]
+    ctrl._execute_rest_turn_ocr_body.assert_called_once()
+    ctrl._submit_ready.assert_not_called()
+
+
+@pytest.mark.parametrize("raw", ["{", "null", "123", "[]"])
+@pytest.mark.parametrize("paused", [True, False])
+def test_unreadable_control_file_never_invents_or_clears_a_takeover(force_recovery, tmp_path, raw, paused):
+    from agent.actions import AutoInputStopped
+    ctrl, _, _ = force_recovery
+    web = StrongholdWebController(root_dir=tmp_path)
+    web.control_file = ctrl._control_path
+    ctrl._write_manual_control({**ctrl.read_manual_control(), "paused": paused,
+                                "pending_commands": [{"cmd": "click_ready"}]})
+    assert web.get_manual_control()["paused"] is paused
+    ctrl._control_path.write_text(raw, encoding="utf-8")
+    for state in (ctrl.read_manual_control(), web.get_manual_control()):
+        assert state["paused"] is paused and state["force_continue"]
+        assert state["control_unavailable"] and state["pending_commands"] == []
+    with pytest.raises(AutoInputStopped, match="控制设置"):
+        ctrl._check_auto_input()
+    assert ctrl._pause_control() is paused
+    assert ctrl._control_path.read_text("utf-8") == raw
+    ctrl._write_manual_control({**ctrl.read_manual_control(), "paused": False})
+    ctrl._check_auto_input()
+    assert "control_unavailable" not in web.get_manual_control()
+    assert "control_unavailable" not in ctrl._control_path.read_text("utf-8")

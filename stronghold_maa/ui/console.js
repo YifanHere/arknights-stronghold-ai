@@ -88,7 +88,7 @@ function syncControls() {
     const forceContinue = byId("chkForceContinue")?.checked;
     const autoModel = isOnnxPureModelMode() || document.body.classList.contains("use-alphaark");
     const idleHint = currentMode === "auto" && autoModel
-      ? (forceContinue ? "遇障先重试，复核当前回合后再就绪" : "按模型指令操作，无法确认时暂停")
+      ? (forceContinue ? "遇障自动复核，跳过存疑操作，不自动暂停" : "按模型指令操作，无法确认时暂停")
       : modes[currentMode][1];
     modeHint.textContent = !connected
       ? "等待本地服务连接"
@@ -598,6 +598,7 @@ function manualBadgeState(status, mode, mc) {
   if (mode === "check") return ["画面自检中", "var(--ink-dim)"];
   if (mode === "dry") return ["演练预览中", "var(--ink-dim)"];
   if (mc.paused) return ["人工接管暂停中", "var(--amber)"];
+  if (mc.control_unavailable) return ["正在重读控制设置", "var(--amber)"];
   if (mc.pause_before_ready) return ["摆完暂停等纠正", "var(--accent)"];
   if (mode === "single") return ["单回合辅助中", "var(--ok)"];
   if (mode === "auto") return [mc.force_continue ? "强制继续托管中" : "自动托管中", "var(--ok)"];

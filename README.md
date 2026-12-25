@@ -1,4 +1,4 @@
-# Arknights Stronghold AI — 《明日方舟》卫戍协议 V8.3.2 (2.8.01) · AlphaArk 高胜率实机工作台与 RL 训练框架
+# Arknights Stronghold AI — 《明日方舟》卫戍协议 V8.3.3 (2.8.01) · AlphaArk 高胜率实机工作台与 RL 训练框架
 
 > **本工具免费提供。** 请从[项目发布页](https://github.com/bluenight258/arknights-stronghold-ai/releases)领取，无需购买激活码或加入付费群。 [代码许可与模型使用范围](#许可证与声明)
 
@@ -12,15 +12,19 @@
 
 ### 1. 一键下载即用（无需安装 Python / CUDA / Rust）
 
-[下载 Windows 64 位免安装版](https://github.com/bluenight258/arknights-stronghold-ai/releases/download/v8.3.2-2.8.01/StrongholdAI-V8.3.2-FullExperience-Portable-win64.zip) · [SHA-256 校验文件](https://github.com/bluenight258/arknights-stronghold-ai/releases/download/v8.3.2-2.8.01/StrongholdAI-V8.3.2-FullExperience-Portable-win64.zip.sha256) · [V8.3.2 更新说明](https://github.com/bluenight258/arknights-stronghold-ai/releases/tag/v8.3.2-2.8.01)
+[下载 Windows 64 位安装程序](https://github.com/bluenight258/arknights-stronghold-ai/releases/download/v8.3.3-2.8.01/StrongholdAI-V8.3.3-Setup-win64.exe) · [免安装 ZIP](https://github.com/bluenight258/arknights-stronghold-ai/releases/download/v8.3.3-2.8.01/StrongholdAI-V8.3.3-FullExperience-Portable-win64.zip) · [V8.3.3 更新说明与 SHA-256](https://github.com/bluenight258/arknights-stronghold-ai/releases/tag/v8.3.3-2.8.01)
 
-1. 将 ZIP 完整解压到一个新的可写目录，保留旧版和自己的预设。压缩包内含运行环境、OCR 资源、模型和原生抓包组件。
-2. 先运行 **`离线自检.bat`**，再双击 **`启动桌面端控制台.bat`**。也可以用 `启动实机控制台.bat` 打开网页版。
-3. 选择设备，通过「画面自检」确认连接。默认使用 OCR 识图。如需管理员权限抓包，请运行 `启动桌面端控制台(管理员·抓包推荐).bat`。可选的实验性 Node.js 组件需要[单独构建](stronghold_maa/packet_sidecar/README.md)。
+1. **安装版**双击 EXE 安装到当前用户目录，从开始菜单打开「卫戍协议助手」。**免安装版**请先完整解压到新的可写目录。两者均内置运行环境、OCR 资源、模型和原生抓包组件。保留旧版与预设，避免混用不同版本的文件。
+2. 首次使用可先运行 `离线自检.bat`，再双击 `启动桌面端控制台.bat`。也可以用 `启动实机控制台.bat` 打开网页版。选择设备，通过「画面自检」确认连接。
+3. 默认使用 OCR 识图。抓包需要提权时，使用安装版开始菜单中的「管理员启动」或运行 `启动桌面端控制台(管理员·抓包推荐).bat`。两个 Windows 发行包都已内置 [Node.js 实验后端](stronghold_maa/packet_sidecar/README.md)，无需另装 Node.js。
 
-V8.3.2 将 AlphaArk 原版和低换位版升级到经济 v0.3.2、摆位 v0.2.0。原版普通回合默认开启「深度思考」。在「设备与偏好 → 战斗推演摆位」可关闭或设置思考等级。自动档单人深入、联机快速，也可指定快速（40 次 / 1 秒）、均衡（160 次 / 4 秒）、深入（400 次 / 10 秒）。联机会为实际摆位和就绪预留时间。
+**V8.3.3 抓包复核**　原生抓包遇到回执超时会核对画面。涉及干员时按需点开详情查名，结合卡位、余额或装备判断结果。已经生效的操作不会重复执行。画面核实成功但抓包仍未同步时，本回合由 OCR 接续，后续回合同步后恢复抓包。修正了远见折扣、至简等干员重复减价、商店缩放和连续免费选牌的处理。
 
-本版已包含 MuMu 修复。能识别但点不动时，先检查游戏是否被广告遮挡，再停止任务并改用「原生 ADB（兼容模式）」。如果装过旧补丁，请直接解压新包到新目录。
+**遇障强制继续**　新配置默认开启。无法核实的操作会跳过，必要时保留当前阵容直接就绪。画面被遮挡或触控通道断开时等待恢复。手动暂停、停止和就绪前暂停仍然有效。可在「人工接管」中分别调整强制继续和详情查名。
+
+AlphaArk 原版和低换位版沿用经济 v0.3.2、摆位 v0.2.0。原版普通回合默认开启「深度思考」。在「设备与偏好 → 战斗推演摆位」可关闭或设置思考等级。自动档单人深入、联机快速，也可指定快速（40 次 / 1 秒）、均衡（160 次 / 4 秒）、深入（400 次 / 10 秒）。联机会为实际摆位和就绪预留时间。
+
+MuMu 能识别但点不动时，先检查游戏是否被广告遮挡，再停止任务并改用「原生 ADB（兼容模式）」。
 
 ### 2. AlphaArk 高胜率系列与 5 款通用模型亮点
 
@@ -115,7 +119,7 @@ pip install -r stronghold_maa/requirements.txt PySide6
 
 ### 2. 准备模型与 OCR 资源
 
-- **最简方式（推荐）**：直接下载 **[GitHub Release `v8.3.2-2.8.01`](https://github.com/bluenight258/arknights-stronghold-ai/releases/tag/v8.3.2-2.8.01)** 中的 `StrongholdAI-V8.3.2-FullExperience-Portable-win64.zip`，解压后即可直接双击运行，也可将其中的 `stronghold_maa/models/` 与 `stronghold_maa/resource/base/model/ocr/` 复制到源码目录复用。
+- **最简方式（推荐）**：直接下载 **[GitHub Release `v8.3.3-2.8.01`](https://github.com/bluenight258/arknights-stronghold-ai/releases/tag/v8.3.3-2.8.01)** 中的 `StrongholdAI-V8.3.3-FullExperience-Portable-win64.zip`，解压后即可直接双击运行，也可将其中的 `stronghold_maa/models/` 与 `stronghold_maa/resource/base/model/ocr/` 复制到源码目录复用。
 - **V8 完整 ONNX / 4 人叠层 Wave 22 权重**：可在历史 **[GitHub Release `v8.0-2.8.01`](https://github.com/bluenight258/arknights-stronghold-ai/releases/tag/v8.0-2.8.01)** 按需下载 `models_solo_v8_2801.zip`、`models_coop_wave22.zip` 与 `ocr_resource_ppocrv4.zip` 解压至仓库根目录。
 - **纯规则零权重启动**：无需下载模型，在控制台「推理引擎」直接选 **奈奈纯规则脚本** 或 **Astra 规则脚本** 即可运行。
 
@@ -140,12 +144,13 @@ pip install -r stronghold_maa/requirements.txt PySide6
 | 后端 | 使用条件 | 行为 |
 | --- | --- | --- |
 | 原生 · Python | 现有原生组件 | 支持自动、ETW、Npcap、离线回放和自定义源。无需 Node.js。 |
-| Node.js · 实验 | Node.js 20+、已构建的辅助程序和映射数据 | 支持实机自动、ETW、Npcap。整备数据缺失或过期时回退 OCR。 |
+| Node.js · 实验 | V8.3.3 安装版和免安装版均内置运行时、辅助程序和数据 | 支持实机自动、ETW、Npcap。整备数据缺失或过期时回退 OCR。 |
 
 用户选择 Node.js 时只启动该后端。程序会在启动前提示缺失的组件。结算后清除旧局状态，下一局继续使用已选策略和连打设置。仅在本地有权限的设备上使用。
 
-- 使用原生或纯视觉模式可以跳过 Node.js 构建。
-- 选择 Node.js 时，请按[组件说明](stronghold_maa/packet_sidecar/README.md)准备依赖。命令行可使用下列参数启动只读自检。
+- 用发行包可直接切换到「抓包加速 → Node.js · 实验」。使用 ETW 时请从管理员入口启动。安装包不安装 Npcap 驱动。
+- 回执超时后点开详情查名、核实动作结果并交还抓包的流程适用于原生后端。Node.js 后端使用快照和画面识别。
+- 从源码运行 Node.js 后端时，先按[组件说明](stronghold_maa/packet_sidecar/README.md)准备依赖。命令行可使用下列参数启动只读自检。
 
 ```powershell
 python -X utf8 stronghold_maa/run_live.py --mode check --perception-mode packet_fast --packet-engine node --packet-source live://auto

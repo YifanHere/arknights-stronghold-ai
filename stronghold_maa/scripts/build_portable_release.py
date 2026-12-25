@@ -32,8 +32,9 @@ ALPHAARK_DIR = "StrongholdAI-AlphaArk"
 ALPHAARK_ZIP = "StrongholdAI-AlphaArk-{aa_econ}-win64.zip"
 COMPLETE_DIR = "StrongholdAI-V8.2-AlphaArk-Portable"
 COMPLETE_ZIP = "StrongholdAI-V8.2-AlphaArk-Portable-win64.zip"
-FULL_EXPERIENCE_DIR = "StrongholdAI-V8.3.2-FullExperience-Portable"
-FULL_EXPERIENCE_ZIP = "StrongholdAI-V8.3.2-FullExperience-Portable-win64.zip"
+FULL_EXPERIENCE_VERSION = "8.3.3"
+FULL_EXPERIENCE_DIR = f"StrongholdAI-V{FULL_EXPERIENCE_VERSION}-FullExperience-Portable"
+FULL_EXPERIENCE_ZIP = f"{FULL_EXPERIENCE_DIR}-win64.zip"
 NEUTRAL_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 
 # 精确运行时第三方包闭包（通过 AST 静态扫描验证，基础便携版零 PyTorch / 零 PySide6）
@@ -665,7 +666,7 @@ def _customize_complete(stage_root: Path) -> None:
 4. **双击 `启动实机控制台.bat`**：自动启动本地控制服务并打开浏览器控制台（默认 `http://127.0.0.1:8765/`，端口冲突时自动换口）。
    - 控制台首次打开会**默认选中推荐的原版 AlphaArk 模型**；
    - 本便携版已**默认开启「仅高危格回核·提速」**（位于「启动前重置记忆」旁边）：正常两帧确认或已详情核验的格子跳过回合初重复点查，大幅缩短准备耗时；若 HUD 人口与记录不符会自动升级全量回核，随时可取消勾选切回全量回核；
-   - 本便携版已**默认关闭安全暂停遮罩并启用「遇障强制继续」**（挂机遇偶发遮罩或识别异常会自动清理遮罩重试，必要时跳过争议动作直接开打，避免无人值守时卡死）；如需严格步步校验，可在日志下方打开「人工接管」，取消勾选「关闭安全遮罩 · 遇障强制继续」；需要人工接手或立刻跳过卡点时，可随时点击「暂停接管」或「强制继续（跳过卡点）」。
+   - 本便携版默认启用「遇障强制继续」和「识别不清时点详情栏查名」。原生抓包回执超时后会核对画面和资金，有明确干员时点开详情查名。证据不足时跳过争议动作，等待画面恢复，不自动暂停。需要严格复核时可在「人工接管」中关闭强制继续。手动暂停、停止和就绪前暂停始终有效。
    - 在右上角「设备与偏好 → 设备连接」选择对应模拟器并执行一次「画面自检」确认识别无误，即可开始全自动单人托管。
 5. **日志回放台**：双击 **`启动日志可视化演示.bat`** 可在本地复盘对局日志（默认 `http://127.0.0.1:8785/`）。
 
@@ -750,7 +751,7 @@ def _customize_alphaark(stage_root: Path) -> None:
 
 def _customize_full_experience(stage_root: Path) -> None:
     """
-    V8.3.2 全内容桌面体验版：
+    全内容桌面体验版：
       - 默认开启「遇障强制继续」，可在「人工接管」中关闭；
       - 默认开启「仅高危格回核·提速」（board_verify_mode=high_risk，用于 OCR 模式提速）；
       - 内置独立桌面端窗口（PySide6 + WebEngine）、棋盘透明悬浮窗（出怪路线 + 建议箭头 + 能天使 HUD）、
@@ -859,6 +860,7 @@ def _customize_full_experience(stage_root: Path) -> None:
     )
     (stage_root / "启动棋盘透明悬浮窗.bat").write_bytes(bat_overlay.encode("utf-8"))
 
+    bundled_node = (stage_root / "runtime/node/node.exe").is_file()
     bat_selfcheck = (
         '@echo off\r\n'
         'cd /d "%~dp0"\r\n'
@@ -885,21 +887,35 @@ def _customize_full_experience(stage_root: Path) -> None:
         'if /I not "%~1"=="--no-pause" pause\r\n'
         'exit /b %AA_RESULT%\r\n'
     )
+    if bundled_node:
+        node_check = (
+            'if not "%AA_RESULT%"=="0" goto :done\r\n'
+            'echo === [4/4] 内置 Node.js、辅助程序和协议表（不启动抓包） ===\r\n'
+            'setlocal\r\n'
+            'set "NODE_OPTIONS="\r\n'
+            'set "NODE_PATH="\r\n'
+            '"%~dp0runtime\\node\\node.exe" "%~dp0stronghold_maa\\packet_sidecar\\dist\\sidecar.cjs" --self-check\r\n'
+            'set "AA_RESULT=%ERRORLEVEL%"\r\n'
+            'if not "%AA_RESULT%"=="0" goto :done\r\n'
+            '"%~dp0stronghold_maa\\packet_sidecar\\bin\\ak-cap.exe" --version\r\n'
+            'set "AA_RESULT=%ERRORLEVEL%"\r\n'
+        )
+        bat_selfcheck = bat_selfcheck.replace("/3]", "/4]").replace("\r\n:done", "\r\n" + node_check + ":done")
     (stage_root / "离线自检.bat").write_bytes(bat_selfcheck.encode("utf-8"))
 
-    guide = """# 卫戍协议实机助手 V8.3.2 · Windows x64 桌面体验版
+    guide = """# 卫戍协议实机助手 V{app_version} · Windows x64 桌面体验版
 
 **本工具免费提供。** 无需购买激活码或加入付费群。核对压缩包时请使用同一版本的 SHA-256。
 
 ## 启动
 
-1. 完整解压到本地可写的目录。包内已带 Python 和桌面运行环境。
+1. 使用安装版时从开始菜单打开「卫戍协议助手」。使用免安装版时，请先完整解压到本地可写目录。两种版本均内置 Python 和桌面运行环境。
 2. 首次使用可先运行 `离线自检.bat`。它只检查本地模型、桌面组件及抓包环境，不会操作游戏。
 3. 双击 `启动桌面端控制台.bat`，在「开局配置」里选设备。先运行「画面自检」，确认设备和游戏画面正确后再开局。喜欢用浏览器可以运行 `启动实机控制台.bat`。
 
 ## 从旧版升级
 
-请解压到新目录，保留旧版和自己的预设。不要用旧包的模型目录覆盖新包。此版本已包含此前 MuMu 修复，无需另装覆盖包。
+安装版和免安装版都建议使用新目录。请保留旧版和自己的预设，不要用旧包的模型目录覆盖新包。此版本已包含此前 MuMu 修复，无需另装覆盖包。
 
 - MuMu 建议先用「自动」。如果能看见棋盘却点不动，先确认游戏在前台、没有广告遮挡，再停止任务，切换到「原生 ADB（兼容模式）」。
 - 在「设备与偏好 → 战斗推演摆位」开启或关闭「深度思考」。默认开启，仅 AlphaArk 原版普通回合使用。自动档单人深入、联机快速。也可指定快速（40 次 / 1 秒）、均衡（160 次 / 4 秒）或深入（400 次 / 10 秒）。次数和时间均为上限，联机预留 14 秒用于摆位和就绪。
@@ -917,7 +933,7 @@ def _customize_full_experience(stage_root: Path) -> None:
 {node_note}
 ### 作战台
 
-选择单人或联机模式、开局策略和地图后，按需开启「自动连打」，再启动自动托管。开局策略选「自动」时，连打优先沿用上局实选，找不到或被占用时照常选备选。手选和联机自定义顺位优先。手选后还可勾选锁定，不可用时暂停。
+选择单人或联机模式、开局策略和地图后，按需开启「自动连打」，再启动自动托管。开局策略选「自动」时，连打优先沿用上局实选，找不到或被占用时照常选备选。手选和联机自定义顺位优先。手选后还可勾选锁定。
 
 实时日志是主视图。按 `/` 搜索内容和时间，选「结算」回看连打结果，上滚暂停跟随。点「回到最新」或新日志提示恢复跟随。清屏只影响当前窗口，可在最近 800 条记录内恢复。
 
@@ -925,7 +941,9 @@ def _customize_full_experience(stage_root: Path) -> None:
 
 悬浮窗支持 `Ctrl+Shift+O` 显隐和 `Ctrl+Shift+L` 切换鼠标穿透。第 14、15 回合可在解锁工具条上切换「方位自动 / 我在右侧 / 我在左侧」，换回合重置，仅影响显示。联机纯抓包缺少方位信息时，悬浮窗只在显示中低频读取前台游戏窗口，识别右侧蓝色终点，不保存或上传画面。
 
-「遇障强制继续」默认开启。首次遇障会尝试清理遮挡并重读画面，同一回合再次遇障可能跳过剩余操作并就绪。需要逐步核对时，可在「人工接管」中取消勾选。手动暂停仍然有效。
+「人工接管」中的「遇障强制继续」和「识别不清时点详情栏查名」默认开启。抓包回执超时后，助手会核对当前回合、卡位和资金。有明确干员时会点开详情查名。操作已经生效就不重复执行。画面已确认但抓包仍未同步时，本回合交给 OCR，后续回合资料同步后恢复抓包。
+
+强制继续开启时，助手会跳过无法确认的操作。连续两帧确认就绪条件后，可能直接保留当前阵容开战，剩余金币可能没有花完。遇到遮挡、触控中断或回合不明时等待恢复。你仍可手动暂停、停止，或选择每回合就绪前暂停。需要严格复核时可关闭强制继续。
 
 ## 内置模型
 
@@ -944,14 +962,26 @@ def _customize_full_experience(stage_root: Path) -> None:
   - 所有本地服务仅监听本机回环地址 `127.0.0.1`，绝不上传截图、日志或账号信息；本版本未经任何原作者或游戏官方背书，游戏素材版权归原权利人所有。
 """
     node_note = ""
-    if (stage_root / "stronghold_maa" / "packet_sidecar" / "dist" / "sidecar.cjs").is_file():
+    if bundled_node:
+        node_note = """
+### 内置 Node.js 实验抓包
+
+在「抓包加速」中选择「Node.js · 实验」，再选择自动、ETW 或 Npcap。重启任务后生效。
+默认后端仍是「原生 · Python」。使用内置 Node.js 无需另装运行时或 npm。ETW 请用管理员入口，Npcap 驱动需另装。
+实验后端用于实机，缺少新鲜数据时使用 OCR。需要原生回执复核、自定义源或离线回放时请选择原生后端。
+
+组件源码和构建说明见 `stronghold_maa/packet_sidecar/sidecar-source.zip` 与同目录的 `NOTICE.md`。
+Node.js 的原始许可见 `runtime/node/LICENSE`。
+"""
+    elif (stage_root / "stronghold_maa" / "packet_sidecar" / "dist" / "sidecar.cjs").is_file():
         node_note = """
 **本地试用包**已附带可选的抓包组件和数据。仅供本地验证，请勿直接上传发布。
 装有 Node.js 20 或更高版本时，可在「抓包加速」选「Node.js · 实验」，再选「Npcap」或「ETW 全网卡」。
 组件齐全只表示找到了本地文件，实际接入以对局日志为准。切换后端在下次启动任务时生效。
 自定义源和离线回放请用原生后端。组件来源及许可见 `stronghold_maa/packet_sidecar/NOTICE.md`。
 """
-    guide = guide.format(node_note=node_note, **_alphaark_release(stage_root / "stronghold_maa"))
+    guide = guide.format(app_version=FULL_EXPERIENCE_VERSION, node_note=node_note,
+                         **_alphaark_release(stage_root / "stronghold_maa"))
     (stage_root / "使用说明.md").write_text(guide, encoding="utf-8", newline="\n")
 
 
@@ -1615,7 +1645,7 @@ def audit_release_zip(
                         violations.append(f"文本命中 [{rule_name}] {name}: ...{snippet}...")
 
             # 3. ONNX 模型与原生抓包器二进制隐私抽检
-            if suffix == ".onnx" or name.lower().endswith("/stronghold_cap.exe"):
+            if suffix == ".onnx" or name.lower().endswith(("/stronghold_cap.exe", "/ak-cap.exe")):
                 scanned_onnx += 1
                 raw = zf.read(info)
                 for needle in FORBIDDEN_ONNX_BYTES:
@@ -1656,9 +1686,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audit-only", action="store_true", help="仅对现有压缩包执行全量隐私审计")
     parser.add_argument("--alphaark", action="store_true", help="生成独立 AlphaArk 单人包")
     parser.add_argument("--complete", action="store_true", help="生成含全部 AlphaArk 高胜率系列与单人通才/纯规则引擎的轻量浏览器便携包")
-    parser.add_argument("--full-experience", action="store_true", help="生成 V8.3.2 全内容桌面体验版（含完整 PySide6 桌面端、透明悬浮窗、原生抓包器与全系列模型）")
+    parser.add_argument("--full-experience", action="store_true", help=f"生成 V{FULL_EXPERIENCE_VERSION} 全内容桌面体验版（含完整 PySide6 桌面端、透明悬浮窗、原生抓包器与全系列模型）")
     parser.add_argument("--local-node", action="store_true", help="仅供本地验证，附带已构建的 Node.js 辅助程序与固定版本数据，禁止用于自动发布")
+    parser.add_argument("--node-release", type=Path, help="打包内置 Node.js，指定官方运行时 ZIP 与固定版本源码的父目录")
     args = parser.parse_args(argv)
+    if args.node_release and (not args.full_experience or args.local_node):
+        parser.error("--node-release 仅用于 --full-experience，不能与 --local-node 混用")
     if args.local_node and (not args.full_experience or not args.out_zip):
         parser.error("--local-node 仅用于 --full-experience 并需显式指定 --out-zip")
 
@@ -1702,6 +1735,12 @@ def main(argv: list[str] | None = None) -> int:
         _stage_portable_python(stage_root, include_pyside6=bool(args.full_experience))
         _sanitize_staged_files(stage_root, keep_coop=bool(args.complete or args.full_experience))
         _write_launchers_and_docs(stage_root)
+        if args.node_release:
+            if __package__:
+                from .release_node import stage_node
+            else:
+                from release_node import stage_node
+            stage_node(repo_root, stage_root, args.node_release.resolve())
         if args.full_experience:
             _customize_full_experience(stage_root)
         elif args.complete:

@@ -534,10 +534,20 @@ def test_full_offer_sell_once_after_model_ranking_and_fresh_check(demo, monkeypa
         with pytest.raises((AlphaArkError, _AutoInputStopped)):
             turn.step(*args)
         if case in ("other_slot", "no_money", "flicker"):
+            assert (8, "慕斯") in o.live_bench_slots
+            assert o.read_manual_control()["paused"] is False
+            assert o._alpha_offer_sale_round == 12
+            # Forced recovery may rebuild the turn without receiving a new frame.
+            # An uncertain first sale must not permit a second sale on that round.
+            o.vision.detect_occupied_bench_slots = Mock(return_value=list(range(10)))
+            retry = AlphaArkTurn(o, brain, object(), device, 1.0, [])
+            with pytest.raises(AlphaArkError, match="未重复出售"):
+                retry.step(*args)
             actor.sell_bench_unit.assert_called_once_with(8, shop_expanded=True)
-            assert (8, "慕斯") in o.live_bench_slots and o.read_manual_control()["paused"]
+            assert o.read_manual_control()["paused"] is False
         else:
             actor.sell_bench_unit.assert_not_called()
+            assert o.read_manual_control()["paused"] == (case == "manual")
     actor.click.assert_not_called()
     actor.click_ready.assert_not_called()
 

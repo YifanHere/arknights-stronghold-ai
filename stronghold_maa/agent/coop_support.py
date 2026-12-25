@@ -187,8 +187,10 @@ def coop_turn_budget_status(
 
 # 联机必须禁用的节点：防误进单人模拟 + 禁用盲点屏幕中心(w//2, h//2)的旧三选一悬赏兜底
 COOP_DISABLED_PIPELINE_NODES: tuple[str, ...] = (
+    "Stronghold_FlowSelectSoloTab",
     "Stronghold_FlowEnterSoloSim",
     "Stronghold_FlowStartSimulation",
+    "Stronghold_FlowStartSimulationOcr",
     "Stronghold_PickBounty",
     "Stronghold_ConfirmBountyBtn",
     "Stronghold_PickBountySecondTap",

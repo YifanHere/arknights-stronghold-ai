@@ -1146,6 +1146,33 @@ class StrongholdVision:
         return PixelPoint(round((parts[0].x + parts[-1].x + parts[-1].w) / 2),
                           round(sum(b.cy for b in parts) / len(parts)))
 
+    def solo_lobby_tab_point(self, context: Any, image: np.ndarray) -> PixelPoint | None:
+        """只返回个人模拟页签。右下角的匹配按钮仅用来辨认页面。"""
+        img = _normalize_bgr_uint8(image)
+        if img is None:
+            return None
+        vx, vy, vw, vh = self.geo.update_viewport_from_image(img)
+
+        def label(x, y, w, h, expected):
+            roi = PixelRect(vx + round(x * vw / 1280), vy + round(y * vh / 720),
+                            round(w * vw / 1280), round(h * vh / 720))
+            hits = [(text, box) for text, box in self._opening_labels(context, img, roi)
+                    if box.score >= 0.85]
+            if len(hits) != 1 or hits[0][0] != expected:
+                return None
+            return hits[0][1]
+
+        with self.same_frame_ocr(context, img):
+            if label(1080, 631, 186, 75, "搜寻队友") is None:
+                return None
+            # PC 原始帧中，三人图标可能被单独识别为 iii。仅取右侧文字。
+            if label(1129, 548, 109, 60, "联合模拟") is None:
+                return None
+            tab = label(945, 548, 141, 60, "个人模拟")
+            if tab is not None:
+                return PixelPoint(round(tab.cx), round(tab.cy))
+        return None
+
     def solo_opening_point(self, context: Any, image: np.ndarray, *, start: bool) -> PixelPoint | None:
         """只点击当前帧右下角的独立模拟或已选规程等级的开始按钮。"""
         img = _normalize_bgr_uint8(image)
@@ -3989,6 +4016,17 @@ class StrongholdVision:
         )
         return ratio >= 0.22
 
+    def shop_toggle_expanded(self, context: Any, image: np.ndarray) -> bool | None:
+        """Read only the drawer toggle. An absent label is not evidence of a closed drawer."""
+        if context is None or image is None or not image.size:
+            return None
+        h, w = image.shape[:2]
+        words = self._run_ocr(context, image, self.geo.roi_collapse_label(w, h))
+        labels = {re.sub(r"[^\u4e00-\u9fff]", "", b.text) for b in words if b.score >= 0.82}
+        if ("收起" in labels) == ("展开" in labels):
+            return None
+        return "收起" in labels
+
     def is_shop_expanded_fast(self, image: np.ndarray, k: float = 1.0) -> bool:
         """
         零 OCR 毫秒级判断底部商店抽屉当前是否已在屏幕上展开：
@@ -4001,6 +4039,7 @@ class StrongholdVision:
         h, w = img.shape[:2]
         if w < 64 or h < 36:
             return False
+        k = classic_shop.panel_scale(img, self.geo) or k
         s = self.geo.base_scale(w, h) * max(0.75, float(k))
         rp = self.geo.refresh_btn(w, h, k)
         ref_yellow = self._hsv_box_ratio(
@@ -4025,6 +4064,8 @@ class StrongholdVision:
             (118, 255, 255),
         )
         if frz_blue >= 0.30:
+            return True
+        if self._has_free_pick_prices(img):
             return True
         if self.has_ready_button_fast(img, k):
             # 收起态右下角「<<展开」面板内嵌青蓝色 LEVEL 等级徽章（展开态该徽章在最左下角升级栏，右下角仅留「收起 X」），

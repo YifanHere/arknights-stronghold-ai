@@ -39,6 +39,9 @@ class PendingReceipt:
         self.grip: tuple[int, int] | None = None
         self.shop_expanded: bool | None = None
         self.rejected = False
+        self.refresh_cost = state.refresh_cost
+        self.upgrade_cost = state.upgrade_cost
+        self.verified_unchanged = False
 
     def interrupted(self, state: PacketMatchState) -> bool:
         if (state.match_epoch, state.round_num) != (self.epoch, self.round):

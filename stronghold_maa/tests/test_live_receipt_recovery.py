@@ -68,7 +68,7 @@ def test_stalled_refresh_after_manual_handoff_skips_only_refresh(demo, monkeypat
     # A normal retry/force-continue without handing control back is insufficient.
     with pytest.raises(AlphaArkError, match="扣款"):
         check()
-    owner._pause_control()
+    owner._pause_control(manual=True)
     owner._write_manual_control({**owner.read_manual_control(), "paused": False})
     retry = make_turn(demo, monkeypatch)
     current, _ = retry.verify_shop_action(turn.actor, deepcopy(before), img)
@@ -114,7 +114,7 @@ def test_ambiguous_refresh_remains_guarded(demo, monkeypatch, fault):
     changed = refreshed(before, money=before.money)
     changed.shop_cards[4] = ShopSlotReading(4, "霜叶", "operator")
     if fault != "one_card":
-        owner._pause_control()
+        owner._pause_control(manual=True)
         owner._write_manual_control({**owner.read_manual_control(), "paused": False})
     frames = [deepcopy(changed) for _ in range(4)]
     if fault == "occluded":
@@ -157,7 +157,7 @@ def test_ambiguous_refresh_remains_guarded(demo, monkeypatch, fault):
 def test_verified_refresh_on_handoff_does_not_block_next_valid_refresh(demo, monkeypatch):
     owner, _, runner, _, device = demo
     turn, before = _dispatch(demo, monkeypatch)
-    owner._pause_control()
+    owner._pause_control(manual=True)
     owner._write_manual_control({**owner.read_manual_control(), "paused": False})
     fresh = refreshed(before)
     owner.vision.read_state = Mock(side_effect=[before, fresh])

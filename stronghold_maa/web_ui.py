@@ -387,7 +387,8 @@ for _p in (str(_ROOT), str(_RL_DIR)):
 from agent import generic_adb
 from agent import ldplayer9 as ld
 from agent.runtime import (
-    DEFAULT_FORCE_CONTINUE, control_lock, debug_dir as runtime_debug_dir, live_task_running, write_control,
+    DEFAULT_FORCE_CONTINUE, control_lock, control_preferences, debug_dir as runtime_debug_dir,
+    live_task_running, write_control,
 )
 from agent.roi_preview import RoiPreview  # noqa: E402
 from agent.main import StrongholdAgentController, cleanup_debug_cache  # noqa: E402
@@ -613,6 +614,7 @@ class StrongholdWebController:
         self.debug_img = self.debug_dir / "last_self_check.png"
         self.ai_state_file = self.debug_dir / "ai_memory_state.json"
         self.override_file = self.debug_dir / "memory_override.json"
+        self._last_control_preferences: dict[str, Any] = {}
         self.control_file = self.debug_dir / "manual_control.json"
         self.overlay_config_file = self.debug_dir / "overlay_config.json"
         self.presets_file = self.root_dir / "presets" / "custom_presets.json"
@@ -728,13 +730,17 @@ class StrongholdWebController:
                     if isinstance(cmds, list):
                         state["pending_commands"] = [c for c in cmds if isinstance(c, dict)]
                 else:
-                    state["paused"] = True
+                    raise ValueError("控制设置必须是对象")
         except (OSError, ValueError):
-            state["paused"] = True
+            # A broken read is not a request for takeover. Never replay a queued
+            # command or send input before the next successful control read.
+            return {**state, **self._last_control_preferences, "pending_commands": [], "control_unavailable": True}
+        self._last_control_preferences = control_preferences(state)
         return state
 
     def _write_manual_control(self, state: dict[str, Any]) -> None:
         write_control(self.control_file, state)
+        self._last_control_preferences = control_preferences(state)
 
     def update_manual_control(self, patch: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
         with self._lock, control_lock(self.control_file):

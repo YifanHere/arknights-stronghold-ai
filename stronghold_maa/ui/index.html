@@ -331,11 +331,11 @@
         </div>
         <div class="toggles inline">
           <label><input type="checkbox" id="chkPauseBeforeReady" onchange="updateManualSetting({pause_before_ready: this.checked})" /> 每回合摆完暂停等我纠正</label>
-          <label title="先清理遮挡并重试。同回合再次遇障时，核实画面、回合和就绪按钮后才可跳过剩余操作。手动暂停仍然有效。"><input type="checkbox" id="chkForceContinue" checked onchange="updateManualSetting({force_continue: this.checked})" /> 关闭安全遮罩 · 遇障强制继续</label>
+          <label title="开启后，抓包和 OCR 遇到异常均不会自动暂停。无法确认的交易会跳过，待画面恢复后继续。手动暂停、停止和就绪前暂停仍有效。"><input type="checkbox" id="chkForceContinue" checked onchange="updateManualSetting({force_continue: this.checked})" /> 关闭安全遮罩 · 遇障强制继续</label>
           <label><input type="checkbox" id="chkAutoEquip" checked onchange="updateManualSetting({auto_equip: this.checked})" /> 自动穿戴第 4 行装备</label>
           <label><input type="checkbox" id="chkAutoPickReward" checked onchange="updateManualSetting({auto_pick_reward: this.checked})" /> 自动选奖励与悬赏</label>
           <label><input type="checkbox" id="chkAutoPickStrategy" checked onchange="updateManualSetting({auto_pick_strategy: this.checked})" /> 自动识图选开局策略 (2/3)</label>
-          <label><input type="checkbox" id="chkClickInspect" checked onchange="updateManualSetting({click_inspect_uncertain: this.checked})" /> 识别不清时点详情栏查名</label>
+          <label title="原生抓包回执超时后，自动检查画面。有明确干员时点开详情查名，核实成功后继续抓包。"><input type="checkbox" id="chkClickInspect" checked onchange="updateManualSetting({click_inspect_uncertain: this.checked})" /> 识别不清时点详情栏查名</label>
         </div>
         <div class="manual-pri-row">
           <input type="text" id="inpEquipPriority" autocomplete="off" spellcheck="false" placeholder="指定装备优先穿给谁（逗号分隔，如：塔露拉, 烈夏, 维伊）…" aria-label="装备优先干员列表" />

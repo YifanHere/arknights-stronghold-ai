@@ -20,14 +20,22 @@ from pathlib import Path
 from typing import Any
 
 
+BUNDLED_NODE = Path(__file__).resolve().parents[2] / "runtime" / "node" / "node.exe"
+
+
 def find_node_executable(configured: str | None = None) -> str | None:
-    """按显式配置 -> 环境变量 -> PATH -> fnm/nvm 常见目录 的顺序查找 node.exe。"""
+    """显式配置、环境变量、随包运行时、PATH，最后探测常见安装位置。"""
     candidates: list[str] = []
     if configured and str(configured).strip():
         candidates.append(str(configured).strip())
     env_node = os.environ.get("STRONGHOLD_NODE_PATH")
     if env_node:
         candidates.append(env_node)
+    candidates.append(str(BUNDLED_NODE))
+    for cand in candidates:
+        if Path(cand).is_file():
+            return cand
+    candidates = []
     which = shutil.which("node") or shutil.which("node.exe")
     if which:
         candidates.append(which)
@@ -77,8 +85,10 @@ def probe_node_sidecar(*, sidecar_dir: Path | None = None, ref_root: str | Path 
         missing.append("bin/ak-cap.exe")
     if not (bridge.ref_root / "data" / "chess-id-map.zh_CN.json").is_file():
         missing.append("参考数据 data/")
+    ready = ("已内置 Node.js，组件齐全" if bridge.node_path == str(BUNDLED_NODE)
+             else "组件齐全，启动时检查 Node.js 版本")
     return {"available": not missing, "missing": missing,
-            "message": "缺少 " + "、".join(missing) if missing else "组件齐全，启动时检查 Node.js 版本"}
+            "message": "缺少 " + "、".join(missing) if missing else ready}
 
 
 def _configure_npcap_launch(opts: dict[str, Any]) -> None:
@@ -197,8 +207,13 @@ class PacketBridge:
             self._start_error = ""
         try:
             creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            env = None
+            if self.node_path == str(BUNDLED_NODE):
+                # Keep a developer's global loaders and module paths out of the packaged backend.
+                env = {k: v for k, v in os.environ.items() if k.upper() not in {"NODE_OPTIONS", "NODE_PATH"}}
             self._proc = subprocess.Popen(
                 [self.node_path, str(self.script_path)],
+                env=env,
                 cwd=str(self.sidecar_dir),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,

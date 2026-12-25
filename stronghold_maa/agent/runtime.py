@@ -74,6 +74,11 @@ def control_lock(path: Path):
     return file_lock(path.with_suffix(".lock"))
 
 
+def control_preferences(state: dict) -> dict:
+    """Remember preferences and the last explicit pause, never a consumable command."""
+    return {key: value for key, value in state.items() if key not in ("pending_commands", "control_unavailable")}
+
+
 def write_control(path: Path, state: dict) -> None:
     """调用者负责在整个读改写操作期间持锁，写入失败必须向上传播。"""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,7 +86,8 @@ def write_control(path: Path, state: dict) -> None:
                                      delete=False, mode="w", encoding="utf-8") as stream:
         tmp = Path(stream.name)
         try:
-            json.dump(state, stream, ensure_ascii=False, indent=2)
+            json.dump({k: v for k, v in state.items() if k != "control_unavailable"},
+                      stream, ensure_ascii=False, indent=2)
         except Exception:
             stream.close()
             tmp.unlink(missing_ok=True)

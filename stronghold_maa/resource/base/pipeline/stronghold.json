@@ -18,8 +18,10 @@
       "Stronghold_FlowArkNotice",
       "Stronghold_FlowArknightsTerminal",
       "Stronghold_FlowEnterStrongholdEvent",
+      "Stronghold_FlowSelectSoloTab",
       "Stronghold_FlowEnterSoloSim",
       "Stronghold_FlowStartSimulation",
+      "Stronghold_FlowStartSimulationOcr",
       "Stronghold_PickStrategy",
       "Stronghold_AutoStrategyConfirm",
       "Stronghold_FlowConfirmInfo",
@@ -349,6 +351,23 @@
       "Stronghold_AutoPlay"
     ]
   },
+  "Stronghold_FlowSelectSoloTab": {
+    "doc": "单人任务遇到联合模拟大厅时，只允许重新确认后切到个人模拟页签",
+    "recognition": "OCR",
+    "expected": "^搜寻队友$",
+    "roi": [1080, 631, 186, 75],
+    "threshold": 0.85,
+    "action": "Custom",
+    "custom_action": "Stronghold_MatchFlow",
+    "custom_action_param": {
+      "step": "select_solo_tab",
+      "label": "切换到个人模拟"
+    },
+    "post_delay": 1200,
+    "next": [
+      "Stronghold_AutoPlay"
+    ]
+  },
   "Stronghold_FlowEnterSoloSim": {
     "doc": "只识别活动主页右下的独立模拟按钮，排除左侧极速模拟与上方模式页签",
     "recognition": "OCR",
@@ -360,6 +379,23 @@
     "custom_action_param": {
       "step": "enter_solo",
       "label": "独立模拟"
+    },
+    "post_delay": 2500,
+    "next": [
+      "Stronghold_AutoPlay"
+    ]
+  },
+  "Stronghold_FlowStartSimulationOcr": {
+    "doc": "PC 开始按钮图标与模拟器不同，文字命中后还要在新帧复核左下角规程等级和右下角按钮",
+    "recognition": "OCR",
+    "expected": "^开始模拟$",
+    "roi": [1080, 631, 186, 75],
+    "threshold": 0.85,
+    "action": "Custom",
+    "custom_action": "Stronghold_MatchFlow",
+    "custom_action_param": {
+      "step": "start_sim",
+      "label": "开始模拟"
     },
     "post_delay": 2500,
     "next": [

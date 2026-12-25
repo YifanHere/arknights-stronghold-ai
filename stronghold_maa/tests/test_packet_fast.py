@@ -2448,6 +2448,7 @@ def test_round_entry_settle_ack_timeout_retry_and_pause_not_exit(tmp_path: Path)
     # (B) 重试后仍无回执 + pause_on_ack_timeout=True -> 切入人工接管暂停而不以异常退出
     src_hang = _DynamicActionSource([ev_r1])
     owner_b = _make_controller(tmp_path / "case_b")
+    owner_b._write_manual_control({**owner_b.read_manual_control(), "force_continue": False})
     retry_buy_hits: list[int] = []
     retry_dismiss_hits: list[int] = []
 
@@ -4199,6 +4200,7 @@ def test_collapsed_shop_refresh_syncs_shadow_env_shop_and_observe_abort_circuit_
     from agent.packet_fast import BackgroundPacketBridge
 
     owner = _make_controller(tmp_path)
+    owner._write_manual_control({**owner.read_manual_control(), "force_continue": False})
     synced_states: list[bool] = []
 
     class _SyncCheckBrain:
@@ -4761,6 +4763,7 @@ def test_e2e_alphaark_unsupported_entry_pauses_immediately_without_retry_or_clic
 
     # 场景 A：observe() 抛出 AlphaArkUnsupportedEntryError -> 0 次重试、不 sleep(0.2)、0 click_ready、立即暂停
     owner_a = _make_controller(tmp_path / "case_a")
+    owner_a._write_manual_control({**owner_a.read_manual_control(), "force_continue": False})
     pause_calls_a = [0]
     owner_a._pause_control = lambda: pause_calls_a.__setitem__(0, pause_calls_a[0] + 1)
     actor_a = _TrackingActor()
@@ -4809,6 +4812,7 @@ def test_e2e_alphaark_unsupported_entry_pauses_immediately_without_retry_or_clic
     # 场景 A2：run_auto_loop(live_wait=True) 收到 unsupported_version_entry 立即退出，绝不连续空转 15 轮
     brain_loop = _UnsupportedObserveBrain()
     owner_loop = _make_controller(tmp_path / "case_loop")
+    owner_loop._write_manual_control({**owner_loop.read_manual_control(), "force_continue": False})
     owner_loop._pause_control = lambda: None
     pfc_loop = PacketFastController(
         _ScriptedPacketSource([[ev_r3], [], [], []]),
@@ -4828,6 +4832,7 @@ def test_e2e_alphaark_unsupported_entry_pauses_immediately_without_retry_or_clic
     # 场景 B：采购阶段 decide() 返回 end，随后 _reposition_alphaark_board_packet_fast 的 layout() 抛 AlphaArkUnsupportedEntryError
     # 必须绝不吞异常、绝不落入 click_ready()，立即暂停并返回 ok=False, paused=True
     owner_b = _make_controller(tmp_path / "case_b")
+    owner_b._write_manual_control({**owner_b.read_manual_control(), "force_continue": False})
     pause_calls_b = [0]
     owner_b._pause_control = lambda: pause_calls_b.__setitem__(0, pause_calls_b[0] + 1)
     actor_b = _TrackingActor()
@@ -4869,6 +4874,7 @@ def test_e2e_alphaark_unsupported_entry_pauses_immediately_without_retry_or_clic
 
     # 场景 C：BackgroundPacketBridge 单次命中即暂停（不等待 3 次撞墙），且 is_rest_turn_ready 返回 False
     owner_c = _make_controller(tmp_path / "case_c")
+    owner_c._write_manual_control({**owner_c.read_manual_control(), "force_continue": False})
     pause_calls_c = [0]
     owner_c._pause_control = lambda: pause_calls_c.__setitem__(0, pause_calls_c[0] + 1)
     brain_c = _UnsupportedObserveBrain()

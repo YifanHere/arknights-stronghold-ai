@@ -680,8 +680,8 @@ class AlphaArkTurn:
                 _safe_print(f"  [晋升腾位确认] 整备#{slot} 已空，余额 {st.money} → {balance}，重新读取晋升牌")
                 return Step(money=balance)
             last_balance = balance
-        o._pause_control()
-        raise _UnconfirmedShopAction(f"晋升腾位整备#{slot} 出售结果不明，已暂停，未重试")
+        # _alpha_offer_sale_round 已锁住这次腾位。交给回合恢复流程，禁止重卖。
+        raise _UnconfirmedShopAction(f"晋升腾位整备#{slot} 出售结果不明，未重试")
 
     def step(self, actor, st, img, locked, blocked, map_id, same_rest, *, preview=False):
         self.actor, self.st, self.locked = actor, st, set(locked)
